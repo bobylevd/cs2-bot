@@ -1,0 +1,68 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+
+# Dependency directories
+vendor/
+
+# Go workspace file
+go.work
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Application specific
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Demo files
+demos/*.dem
+demos/*.dem.bz2
+!demos/.gitkeep
+
+# Config with sensitive data
+config.yaml
+!config.yaml.example
+
+# Environment variables
+.env
+.env.local
+
+# Logs
+*.log
+logs/
+
+# Build output
+bin/
+dist/
+cs2-bot
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Migration reports
+migration_report.json
+
+# Demo analysis output
+demo_analysis.json

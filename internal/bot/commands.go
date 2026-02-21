@@ -80,6 +80,104 @@ func (b *Bot) registerCommands() error {
 				},
 			},
 		},
+		{
+			Name:        "addcore",
+			Description: "[Admin] Add player to core members",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionUser,
+					Name:        "user",
+					Description: "Player to add to core",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "removecore",
+			Description: "[Admin] Remove player from core members",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionUser,
+					Name:        "user",
+					Description: "Player to remove from core",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "setrole",
+			Description: "[Admin] Set player role (e.g., sniper, entry, support)",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionUser,
+					Name:        "user",
+					Description: "Player to set role for",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "role",
+					Description: "Role name (e.g., sniper, entry, support, igl)",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "removerole",
+			Description: "[Admin] Remove player role",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionUser,
+					Name:        "user",
+					Description: "Player to remove role from",
+					Required:    true,
+				},
+			},
+		},
+		{
+			Name:        "listcore",
+			Description: "List all core members",
+		},
+		{
+			Name:        "listroles",
+			Description: "List players by roles",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "role",
+					Description: "Filter by specific role",
+					Required:    false,
+				},
+			},
+		},
+		{
+			Name:        "leaderboard",
+			Description: "View player rankings by MMR or matches played",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "sort",
+					Description: "Sort by MMR or matches played",
+					Required:    false,
+					Choices: []*discordgo.ApplicationCommandOptionChoice{
+						{
+							Name:  "MMR (Rating)",
+							Value: "mmr",
+						},
+						{
+							Name:  "Matches Played",
+							Value: "matches",
+						},
+					},
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionInteger,
+					Name:        "limit",
+					Description: "Number of players to show (default: 10)",
+					Required:    false,
+				},
+			},
+		},
 	}
 
 	for _, cmd := range commands {
@@ -110,6 +208,20 @@ func (b *Bot) handleSlashCommand(i *discordgo.InteractionCreate) {
 		b.handleUnlinkCommand(i)
 	case "mappings":
 		b.handleMappingsCommand(i)
+	case "addcore":
+		b.handleAddCoreCommand(i)
+	case "removecore":
+		b.handleRemoveCoreCommand(i)
+	case "setrole":
+		b.handleSetRoleCommand(i)
+	case "removerole":
+		b.handleRemoveRoleCommand(i)
+	case "listcore":
+		b.handleListCoreCommand(i)
+	case "listroles":
+		b.handleListRolesCommand(i)
+	case "leaderboard":
+		b.handleLeaderboardCommand(i)
 	}
 }
 
@@ -620,6 +732,389 @@ func (b *Bot) handleMappingsCommand(i *discordgo.InteractionCreate) {
 		Type: discordgo.InteractionResponseChannelMessageWithSource,
 		Data: &discordgo.InteractionResponseData{
 			Content: content.String(),
+		},
+	}
+
+	if err := b.session.InteractionRespond(i.Interaction, response); err != nil {
+		fmt.Printf("Failed to respond: %v\n", err)
+	}
+}
+
+func (b *Bot) handleAddCoreCommand(i *discordgo.InteractionCreate) {
+	if !b.isAdmin(i.Member) {
+		b.respondError(i, "You don't have permission to use this command")
+		return
+	}
+
+	options := i.ApplicationCommandData().Options
+	if len(options) == 0 {
+		b.respondError(i, "Please specify a user to add to core")
+		return
+	}
+
+	targetUser := options[0].UserValue(b.session)
+
+	player, err := b.db.GetPlayerByDiscordID(targetUser.ID)
+	if err != nil {
+		b.respondError(i, "This user is not registered")
+		return
+	}
+
+	if player.CoreMember {
+		b.respondError(i, fmt.Sprintf("%s is already a core member", targetUser.Mention()))
+		return
+	}
+
+	player.CoreMember = true
+	if err := b.db.UpdatePlayer(player); err != nil {
+		b.respondError(i, "Failed to add player to core")
+		return
+	}
+
+	response := &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{
+			Content: fmt.Sprintf("✅ Added %s to core members ⭐", targetUser.Mention()),
+		},
+	}
+
+	if err := b.session.InteractionRespond(i.Interaction, response); err != nil {
+		fmt.Printf("Failed to respond: %v\n", err)
+	}
+}
+
+func (b *Bot) handleRemoveCoreCommand(i *discordgo.InteractionCreate) {
+	if !b.isAdmin(i.Member) {
+		b.respondError(i, "You don't have permission to use this command")
+		return
+	}
+
+	options := i.ApplicationCommandData().Options
+	if len(options) == 0 {
+		b.respondError(i, "Please specify a user to remove from core")
+		return
+	}
+
+	targetUser := options[0].UserValue(b.session)
+
+	player, err := b.db.GetPlayerByDiscordID(targetUser.ID)
+	if err != nil {
+		b.respondError(i, "This user is not registered")
+		return
+	}
+
+	if !player.CoreMember {
+		b.respondError(i, fmt.Sprintf("%s is not a core member", targetUser.Mention()))
+		return
+	}
+
+	player.CoreMember = false
+	if err := b.db.UpdatePlayer(player); err != nil {
+		b.respondError(i, "Failed to remove player from core")
+		return
+	}
+
+	response := &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{
+			Content: fmt.Sprintf("✅ Removed %s from core members", targetUser.Mention()),
+		},
+	}
+
+	if err := b.session.InteractionRespond(i.Interaction, response); err != nil {
+		fmt.Printf("Failed to respond: %v\n", err)
+	}
+}
+
+func (b *Bot) handleSetRoleCommand(i *discordgo.InteractionCreate) {
+	if !b.isAdmin(i.Member) {
+		b.respondError(i, "You don't have permission to use this command")
+		return
+	}
+
+	options := i.ApplicationCommandData().Options
+	if len(options) < 2 {
+		b.respondError(i, "Please specify both user and role")
+		return
+	}
+
+	targetUser := options[0].UserValue(b.session)
+	role := options[1].StringValue()
+
+	player, err := b.db.GetPlayerByDiscordID(targetUser.ID)
+	if err != nil {
+		b.respondError(i, "This user is not registered")
+		return
+	}
+
+	player.Role = role
+	if err := b.db.UpdatePlayer(player); err != nil {
+		b.respondError(i, "Failed to set player role")
+		return
+	}
+
+	response := &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{
+			Content: fmt.Sprintf("✅ Set %s's role to **%s** 🎯", targetUser.Mention(), role),
+		},
+	}
+
+	if err := b.session.InteractionRespond(i.Interaction, response); err != nil {
+		fmt.Printf("Failed to respond: %v\n", err)
+	}
+}
+
+func (b *Bot) handleRemoveRoleCommand(i *discordgo.InteractionCreate) {
+	if !b.isAdmin(i.Member) {
+		b.respondError(i, "You don't have permission to use this command")
+		return
+	}
+
+	options := i.ApplicationCommandData().Options
+	if len(options) == 0 {
+		b.respondError(i, "Please specify a user to remove role from")
+		return
+	}
+
+	targetUser := options[0].UserValue(b.session)
+
+	player, err := b.db.GetPlayerByDiscordID(targetUser.ID)
+	if err != nil {
+		b.respondError(i, "This user is not registered")
+		return
+	}
+
+	if player.Role == "" {
+		b.respondError(i, fmt.Sprintf("%s doesn't have a role assigned", targetUser.Mention()))
+		return
+	}
+
+	oldRole := player.Role
+	player.Role = ""
+	if err := b.db.UpdatePlayer(player); err != nil {
+		b.respondError(i, "Failed to remove player role")
+		return
+	}
+
+	response := &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{
+			Content: fmt.Sprintf("✅ Removed **%s** role from %s", oldRole, targetUser.Mention()),
+		},
+	}
+
+	if err := b.session.InteractionRespond(i.Interaction, response); err != nil {
+		fmt.Printf("Failed to respond: %v\n", err)
+	}
+}
+
+func (b *Bot) handleListCoreCommand(i *discordgo.InteractionCreate) {
+	players, err := b.db.GetAllPlayers()
+	if err != nil {
+		b.respondError(i, "Failed to fetch players")
+		return
+	}
+
+	var coreMembers []database.Player
+	for _, player := range players {
+		if player.CoreMember {
+			coreMembers = append(coreMembers, player)
+		}
+	}
+
+	if len(coreMembers) == 0 {
+		b.respondError(i, "No core members found")
+		return
+	}
+
+	var content strings.Builder
+	content.WriteString("⭐ **Core Members**\n\n")
+
+	for _, player := range coreMembers {
+		roleInfo := ""
+		if player.Role != "" {
+			roleInfo = fmt.Sprintf(" [%s]", player.Role)
+		}
+		content.WriteString(fmt.Sprintf("• <@%s> - %s (MMR: %d)%s\n",
+			player.DiscordID,
+			player.Username,
+			player.MMR,
+			roleInfo,
+		))
+	}
+
+	content.WriteString(fmt.Sprintf("\n**Total:** %d core members", len(coreMembers)))
+
+	response := &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{
+			Content: content.String(),
+		},
+	}
+
+	if err := b.session.InteractionRespond(i.Interaction, response); err != nil {
+		fmt.Printf("Failed to respond: %v\n", err)
+	}
+}
+
+func (b *Bot) handleListRolesCommand(i *discordgo.InteractionCreate) {
+	players, err := b.db.GetAllPlayers()
+	if err != nil {
+		b.respondError(i, "Failed to fetch players")
+		return
+	}
+
+	options := i.ApplicationCommandData().Options
+	filterRole := ""
+	if len(options) > 0 {
+		filterRole = options[0].StringValue()
+	}
+
+	roleGroups := make(map[string][]database.Player)
+	for _, player := range players {
+		if player.Role != "" {
+			if filterRole == "" || player.Role == filterRole {
+				roleGroups[player.Role] = append(roleGroups[player.Role], player)
+			}
+		}
+	}
+
+	if len(roleGroups) == 0 {
+		if filterRole != "" {
+			b.respondError(i, fmt.Sprintf("No players found with role '%s'", filterRole))
+		} else {
+			b.respondError(i, "No players with roles found")
+		}
+		return
+	}
+
+	var content strings.Builder
+	if filterRole != "" {
+		content.WriteString(fmt.Sprintf("🎯 **Players with role: %s**\n\n", filterRole))
+	} else {
+		content.WriteString("🎯 **Players by Role**\n\n")
+	}
+
+	for role, players := range roleGroups {
+		content.WriteString(fmt.Sprintf("**%s** (%d players)\n", role, len(players)))
+		for _, player := range players {
+			coreIndicator := ""
+			if player.CoreMember {
+				coreIndicator = " ⭐"
+			}
+			content.WriteString(fmt.Sprintf("• <@%s> - %s (MMR: %d)%s\n",
+				player.DiscordID,
+				player.Username,
+				player.MMR,
+				coreIndicator,
+			))
+		}
+		content.WriteString("\n")
+	}
+
+	response := &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{
+			Content: content.String(),
+		},
+	}
+
+	if err := b.session.InteractionRespond(i.Interaction, response); err != nil {
+		fmt.Printf("Failed to respond: %v\n", err)
+	}
+}
+
+func (b *Bot) handleLeaderboardCommand(i *discordgo.InteractionCreate) {
+	options := i.ApplicationCommandData().Options
+
+	sortBy := "mmr"
+	limit := 10
+
+	for _, opt := range options {
+		switch opt.Name {
+		case "sort":
+			sortBy = opt.StringValue()
+		case "limit":
+			limit = int(opt.IntValue())
+			if limit < 1 {
+				limit = 10
+			}
+			if limit > 25 {
+				limit = 25
+			}
+		}
+	}
+
+	var players []database.Player
+	var err error
+	var title string
+
+	if sortBy == "matches" {
+		players, err = b.db.GetTopPlayersByMatches(limit)
+		title = "🏆 Leaderboard - Most Matches Played"
+	} else {
+		players, err = b.db.GetTopPlayersByMMR(limit)
+		title = "🏆 Leaderboard - Top MMR"
+	}
+
+	if err != nil {
+		b.respondError(i, "Failed to fetch leaderboard")
+		return
+	}
+
+	if len(players) == 0 {
+		b.respondError(i, "No players found in the database")
+		return
+	}
+
+	embed := &discordgo.MessageEmbed{
+		Title:       title,
+		Description: fmt.Sprintf("Top %d players", len(players)),
+		Color:       0xffd700,
+		Fields:      []*discordgo.MessageEmbedField{},
+	}
+
+	medals := []string{"🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"}
+
+	var content strings.Builder
+	for idx, player := range players {
+		medal := ""
+		if idx < len(medals) {
+			medal = medals[idx]
+		} else {
+			medal = fmt.Sprintf("%d.", idx+1)
+		}
+
+		roleInfo := ""
+		if player.Role != "" {
+			roleInfo = fmt.Sprintf(" [%s]", player.Role)
+		}
+
+		coreEmoji := ""
+		if player.CoreMember {
+			coreEmoji = " ⭐"
+		}
+
+		if sortBy == "matches" {
+			content.WriteString(fmt.Sprintf("%s **%s**%s%s - %d matches (MMR: %d)\n",
+				medal, player.Username, roleInfo, coreEmoji, player.MatchesCount, player.MMR))
+		} else {
+			content.WriteString(fmt.Sprintf("%s **%s**%s%s - MMR: %d (%d matches)\n",
+				medal, player.Username, roleInfo, coreEmoji, player.MMR, player.MatchesCount))
+		}
+	}
+
+	embed.Fields = append(embed.Fields, &discordgo.MessageEmbedField{
+		Name:   "Rankings",
+		Value:  content.String(),
+		Inline: false,
+	})
+
+	response := &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{
+			Embeds: []*discordgo.MessageEmbed{embed},
 		},
 	}
 

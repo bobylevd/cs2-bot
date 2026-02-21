@@ -12,13 +12,50 @@ A Discord bot for managing CS2 (Counter-Strike 2) player registration, MMR track
 
 ## Commands
 
+### User Commands
 | Command | Type | Description |
 |---------|------|-------------|
 | `!mmr <username>` | Prefix | Show player's MMR and role |
 | `!stats [@user]` | Prefix | Show detailed stats (K/D, matches played) |
-| `/register` | Slash | Modal popup for SteamID64 registration |
+| `/register` | Slash | Register your SteamID64 with Discord |
+| `/mapping` | Slash | View your SteamID-Discord mapping |
+| `/updatesteam` | Slash | Update your SteamID64 |
+| `/listcore` | Slash | List all core members |
+| `/listroles` | Slash | List players by roles |
+
+### Admin Commands
+| Command | Type | Description |
+|---------|------|-------------|
 | `/balance` | Slash | Balance teams from voice channel |
 | `/start` | Slash | Move players to team voice channels |
+| `/link @user <steamid>` | Slash | Link Discord user to SteamID |
+| `/unlink @user` | Slash | Unlink a user |
+| `/mappings` | Slash | List all SteamID-Discord mappings |
+| `/addcore @user` | Slash | Add player to core members |
+| `/removecore @user` | Slash | Remove player from core |
+| `/setrole @user <role>` | Slash | Set player role (e.g., sniper, entry) |
+| `/removerole @user` | Slash | Remove player role |
+
+### Managing Core Members & Roles
+
+All configuration is done through Discord commands:
+
+**Core Members** (prioritized in team balancing):
+```
+/addcore @username      # Add to core
+/removecore @username   # Remove from core
+/listcore               # List all core members
+```
+
+**Player Roles** (distributed evenly in teams):
+```
+/setrole @username sniper    # Assign sniper role
+/setrole @username entry     # Assign entry role
+/setrole @username support   # Assign support role
+/removerole @username        # Remove role
+/listroles                   # List all roles
+/listroles sniper            # List only snipers
+```
 
 ## Project Structure
 
@@ -90,21 +127,11 @@ teams:
   core_priority: true
 ```
 
-### mapping.json
+### mapping.json (Legacy)
 
-```json
-{
-  "accounts": {
-    "76561198024955648": "149587719725514752"
-  },
-  "roles": {
-    "76561198004563123": "sniper"
-  },
-  "core": [
-    "76561198024955648"
-  ]
-}
-```
+The bot now manages core members and roles directly through Discord commands. The mapping.json file is still used for SteamID-Discord account linking but **core and role management should be done through Discord commands**:
+- `/addcore`, `/removecore`, `/listcore`
+- `/setrole`, `/removerole`, `/listroles`
 
 ## MMR System
 

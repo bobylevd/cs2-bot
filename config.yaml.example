@@ -1,0 +1,30 @@
+discord:
+  token: "${DISCORD_BOT_TOKEN}"
+  guild_id: "your-guild-id-here"
+  command_prefix: "!"
+
+database:
+  type: "sqlite"  # or "postgres"
+  connection: "./players.db"
+
+demo:
+  directory: "./demos"
+  mapping_file: "./mapping.json"
+
+mmr:
+  base_rating: 1000
+  default_rd: 350
+  min_rd: 30
+  volatility: 0.06
+  performance_weight: 0.3
+  min_matches_for_rd_drop: 10
+
+teams:
+  size: 5
+  min_players: 10
+  core_priority: true
+  role_constraints:
+    sniper:
+      min_per_team: 0
+      max_per_team: 2
+      balance: true

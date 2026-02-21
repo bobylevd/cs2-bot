@@ -3,7 +3,7 @@ package database
 import (
 	"fmt"
 
-	"gorm.io/driver/sqlite"
+	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -123,4 +123,20 @@ func (db *DB) UpdatePlayer(player *Player) error {
 
 func (db *DB) DeletePlayer(playerID uint) error {
 	return db.Delete(&Player{}, playerID).Error
+}
+
+func (db *DB) GetTopPlayersByMMR(limit int) ([]Player, error) {
+	var players []Player
+	if err := db.Order("mmr DESC").Limit(limit).Find(&players).Error; err != nil {
+		return nil, err
+	}
+	return players, nil
+}
+
+func (db *DB) GetTopPlayersByMatches(limit int) ([]Player, error) {
+	var players []Player
+	if err := db.Order("matches_count DESC").Limit(limit).Find(&players).Error; err != nil {
+		return nil, err
+	}
+	return players, nil
 }

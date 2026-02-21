@@ -92,6 +92,15 @@ func Load(configPath string) (*Config, error) {
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
 
+	// Explicitly bind required environment variables
+	_ = v.BindEnv("discord.token", "CS2BOT_DISCORD_TOKEN")
+	_ = v.BindEnv("discord.guild_id", "CS2BOT_DISCORD_GUILD_ID")
+	_ = v.BindEnv("discord.command_prefix", "CS2BOT_DISCORD_COMMAND_PREFIX")
+	_ = v.BindEnv("database.type", "CS2BOT_DATABASE_TYPE")
+	_ = v.BindEnv("database.connection", "CS2BOT_DATABASE_CONNECTION")
+	_ = v.BindEnv("demo.directory", "CS2BOT_DEMO_DIRECTORY")
+	_ = v.BindEnv("demo.mapping_file", "CS2BOT_DEMO_MAPPING_FILE")
+
 	// Read config file
 	if err := v.ReadInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {

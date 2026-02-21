@@ -66,3 +66,14 @@ migration_report.json
 
 # Demo analysis output
 demo_analysis.json
+
+# Temporary tools
+cmd/db-analyzer/
+
+# Old databases backup
+old_dbs/
+
+# Binary names without extension (Linux/Mac)
+cs2-bot-linux-amd64
+migrate
+db-analyzer

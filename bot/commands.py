@@ -121,8 +121,6 @@ async def balance(interaction: discord.Interaction):
             # ]
             player_ids = []
             for member in voice_members:
-                if member.id == "108220450194092032":
-                    continue
                 player = crud.get_player_by_discord_id(db, discord_id=str(member.id))
                 if player:
                     player_ids.append(player.discord_id)

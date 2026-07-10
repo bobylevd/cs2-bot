@@ -1,0 +1,5 @@
+[env]
+_.python.venv = { create = true, path = ".venv "}
+
+[tools]
+python = "3.13"

@@ -4,10 +4,13 @@ discord:
   command_prefix: "!"
 
 database:
-  type: "sqlite"  # or "postgres"
-  connection: "./players.db"
+  type: "sqlite"
+  connection: "./players.db" # Resolved relative to this config file.
+  allow_create: false         # Use cmd/db up --allow-create for a new DB.
+  busy_timeout_ms: 5000
 
 demo:
+  enabled: false # Enable only after the directory and mapping file are ready.
   directory: "./demos"
   mapping_file: "./mapping.json"
 

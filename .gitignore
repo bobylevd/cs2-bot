@@ -13,6 +13,7 @@
 
 # Dependency directories
 vendor/
+.venv*/
 
 # Go workspace file
 go.work
@@ -59,6 +60,7 @@ cs2-bot
 # Temporary files
 tmp/
 temp/
+.tmp/
 *.tmp
 
 # Migration reports
@@ -66,6 +68,7 @@ migration_report.json
 
 # Demo analysis output
 demo_analysis.json
+utils/demo.json
 
 # Temporary tools
 cmd/db-analyzer/

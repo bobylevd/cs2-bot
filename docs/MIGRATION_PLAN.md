@@ -1,180 +1,64 @@
-# Database Migration Plan: Old Python Bot → New Go Bot
+# Legacy data migration rehearsal
 
-## Overview
+Run this procedure against private backups, never the live database. Stop the legacy writer before taking the final cutover backup.
 
-Migrating from the old Python/SQLAlchemy bot to the new Go/GORM bot requires careful handling of schema differences.
+## 1. Back up every source
 
-## Schema Comparison
+Use absolute paths. The canonical database receives an online SQLite snapshot; forensic DB/JSON inputs are copied byte-for-byte.
 
-### Old Schema (Python/SQLAlchemy)
+```text
+go run ./cmd/backup create --source C:\data\players.db --output-dir D:\private\cs2-backup --artifact C:\data\utils\players.db --artifact C:\data\utils\demo.json
+go run ./cmd/backup verify --manifest D:\private\cs2-backup\manifest-TIMESTAMP.json
+```
 
-**Player Table:**
-- id (Integer, PK)
-- steamid (String, unique)
-- username (String)
-- mmr (Integer, default=1000)
-- role (String)
-- discord_id (String, unique)
-- discord_name (String)
-- core_member (Boolean, default=False)
+Store at least one verified copy outside temporary storage and outside this public repository. Record its retention owner privately.
 
-**Match Table:**
-- id (Integer, PK)
-- date_time (DateTime)
-- map_name (String)
-- team1_name (String)
-- team2_name (String)
-- team1_score (Integer)
-- team2_score (Integer)
-- winner (String)
-- team_results (String, unique - contains demo filename)
+## 2. Produce a dry-run plan
 
-**PlayerMatchStats Table:**
-- id (Integer, PK)
-- match_id (Integer, FK)
-- player_id (Integer, FK)
-- team (String)
-- kills_total (Integer)
-- damage_total (Integer)
-- deaths_total (Integer)
-- assists_total (Integer)
-- alive_time_total (Integer)
-- headshot_kills_total (Integer)
-- utility_damage_total (Integer)
-- enemies_flashed_total (Integer)
-- ace_rounds_total (Integer)
-- four_k_rounds_total (Integer)
-- three_k_rounds_total (Integer)
-- score (Integer)
-- mvps (Integer)
-- rounds_won (Integer)
-- rounds_lost (Integer)
+Choose target/report paths that do not exist. Dry-run reads only the source and prints JSON; it must not create the target.
 
-### New Schema (Go/GORM)
+```text
+go run ./cmd/migrate --source D:\private\cs2-backup\players-TIMESTAMP.db --target D:\staging\players.db --mode dry-run --aux-json D:\private\cs2-backup\artifact-02-demo.json
+```
 
-**Player Table:**
-- id (uint, PK)
-- steam_id (String, unique)
-- username (String)
-- mmr (Integer, default=1000)
-- rating_dev (Float, default=350) - NEW
-- volatility (Float, default=0.06) - NEW
-- role (String)
-- discord_id (String, unique)
-- discord_name (String)
-- core_member (Boolean, default=False)
-- matches_count (Integer, default=0) - NEW
+Confirm source SHA-256, `source_unmodified: true`, expected table counts, and the auxiliary/quarantine classifications.
 
-**Match Table:**
-- id (uint, PK)
-- date_time (Time)
-- map_name (String)
-- team1_name (String)
-- team2_name (String)
-- team1_score (Integer)
-- team2_score (Integer)
-- winner (String)
-- demo_filename (String, unique) - RENAMED from team_results
+## 3. Create the staging database
 
-**PlayerMatchStat Table:**
-- All old fields PLUS:
-- EntryKills, EntryDeaths - NEW
-- TradeKills, TradeDeaths - NEW
-- ClutchKills, ClutchWins, ClutchAttempts - NEW
-- FlashAssists - NEW
-- SmokesThrown, FlashbangsThrown, HEGrenadesThrown, MolotovsThrown, DecoysThrown - NEW
-- BombPlants, BombDefuses, HostageRescues - NEW
-- RoundsSurvived, RoundsPlayed - NEW
-- MMRChange - NEW
-- PerformanceRating, HLTV2Rating, ImpactScore, WinContribution - NEW
+```text
+go run ./cmd/migrate --source D:\private\cs2-backup\players-TIMESTAMP.db --target D:\staging\players.db --mode commit --report D:\staging\reconciliation.json --aux-json D:\private\cs2-backup\artifact-02-demo.json
+go run ./cmd/db status --db D:\staging\players.db
+go run ./cmd/db validate --db D:\staging\players.db
+```
 
-**MMRHistory Table:** - NEW
-- Tracks all MMR changes over time
+The commit command copies the canonical DB, applies the explicit migration transaction, checks integrity/FKs/counts, and hashes the unchanged source again. Any failure removes the incomplete target. Re-run with another new target path; no `--force` exists.
 
-## Migration Steps
+## 4. Classify outcomes
 
-### Step 1: Prepare
-1. Stop both bots (old and new)
-2. Backup old database: `cp players.db players.db.backup`
-3. Ensure new bot database doesn't exist or is empty
+```text
+go run ./cmd/reconcile outcomes export --db D:\staging\players.db --output D:\review\outcomes.json
+go run ./cmd/reconcile outcomes status --db D:\staging\players.db
+```
 
-### Step 2: Schema Mapping
+Match recovered demos/logs to the private source inventory. Fill evidence, reviewer, timestamp, stable teams/scores/winner, completion, and one allowed status. Do not promote legacy T/CT aggregates to verified outcomes. Import the reviewed file and re-run status:
 
-| Old Field | New Field | Notes |
-|-----------|-----------|-------|
-| player.id | player.id | Direct mapping |
-| player.steamid | player.steam_id | Direct mapping |
-| player.username | player.username | Direct mapping |
-| player.mmr | player.mmr | Direct mapping |
-| player.role | player.role | Direct mapping |
-| player.discord_id | player.discord_id | Direct mapping |
-| player.discord_name | player.discord_name | Direct mapping |
-| player.core_member | player.core_member | Direct mapping |
-| N/A | player.rating_dev | Set to 350 (default) |
-| N/A | player.volatility | Set to 0.06 (default) |
-| N/A | player.matches_count | Calculate from stats |
-| match.id | match.id | Direct mapping |
-| match.date_time | match.date_time | Direct mapping |
-| match.map_name | match.map_name | Direct mapping |
-| match.team1_name | match.team1_name | Direct mapping |
-| match.team2_name | match.team2_name | Direct mapping |
-| match.team1_score | match.team1_score | Direct mapping |
-| match.team2_score | match.team2_score | Direct mapping |
-| match.winner | match.winner | Direct mapping |
-| match.team_results | match.demo_filename | Direct mapping |
-| stats.* | stats.* | Direct mapping for existing fields |
-| N/A | stats.new_fields | Set to 0/default |
+```text
+go run ./cmd/reconcile outcomes import --db D:\staging\players.db --input D:\review\outcomes.json
+go run ./cmd/reconcile outcomes status --db D:\staging\players.db
+```
 
-### Step 3: Data Migration Order
+`outcome_unknown`, `incomplete`, and `conflict` matches remain unrated. Importing the identical review again is a no-op. A later correction creates a linked append-only review.
 
-1. **Players** first (no dependencies)
-2. **Matches** second (no dependencies)
-3. **PlayerMatchStats** third (depends on Players and Matches)
-4. **MMRHistory** - Optional, can be generated from match history
+## 5. Pre-cutover checks
 
-### Step 4: Handle Missing Data
+- `cmd/db validate` reports success.
+- Canonical player/match/stat counts equal the backup manifest.
+- `legacy_mmr` equals the pre-migration MMR snapshot.
+- No unknown/incomplete/conflict match has `rating_eligible=1`.
+- Source and backup hashes still match their manifests.
+- Bot config points to the absolute staging/cutover DB and has `allow_create: false`.
+- Versioned rating replay remains disabled until issues #10/#11 are implemented and approved.
 
-**New Fields with Defaults:**
-- `rating_dev`: 350
-- `volatility`: 0.06
-- `matches_count`: Count of PlayerMatchStats per player
-- All new stat fields: 0
-- All calculated fields: Calculate or set 0
+## Rollback
 
-### Step 5: Validation
-
-1. Count records in old DB vs new DB
-2. Verify a few sample players have correct MMR
-3. Check match counts are correct
-4. Test bot commands work with migrated data
-
-## Migration Tool
-
-A Go-based migration tool is provided at `cmd/migrate/main.go` that:
-1. Connects to both databases
-2. Migrates data in correct order
-3. Handles schema differences
-4. Provides progress reporting
-5. Can be run idempotently (safely re-run)
-
-## Post-Migration
-
-1. Update `mapping.json` with core members and roles from old system
-2. Restart new bot
-3. Verify `/mappings` shows all players
-4. Test `/balance` with actual players
-5. Run demo parser to verify MMR calculations work
-
-## Troubleshooting
-
-**Issue: Missing players after migration**
-- Check for duplicate Discord IDs or Steam IDs
-- Verify foreign key constraints
-
-**Issue: MMR doesn't match**
-- Old system may have recalculated MMR differently
-- New system uses enhanced algorithm
-
-**Issue: Can't use admin commands**
-- Verify you have Administrator role in Discord
-- Check bot logs for permission errors
+Stop the Go bot and point configuration back to the previously verified database copy. Do not run reverse SQL against valuable history. If the staging database is suspect, discard it and repeat from a verified immutable backup.

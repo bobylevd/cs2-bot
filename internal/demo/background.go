@@ -1,7 +1,6 @@
 package demo
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -18,12 +17,13 @@ import (
 type BackgroundProcessor struct {
 	cfg            *config.DemoConfig
 	db             *database.DB
-	mmrCfg         config.MMRConfig
 	logger         *log.Logger
 	stopChan       chan struct{}
 	wg             sync.WaitGroup
 	processedDemos map[string]bool
+	inProgress     map[string]bool
 	mu             sync.RWMutex
+	stopOnce       sync.Once
 }
 
 // PlayerMapping defines how demo players map to Discord users
@@ -43,19 +43,22 @@ type MappingManager struct {
 	mu       sync.RWMutex
 }
 
-func NewBackgroundProcessor(cfg *config.DemoConfig, db *database.DB, mmrCfg config.MMRConfig, logger *log.Logger) *BackgroundProcessor {
+func NewBackgroundProcessor(cfg *config.DemoConfig, db *database.DB, logger *log.Logger) *BackgroundProcessor {
+	if logger == nil {
+		logger = log.Default()
+	}
 	return &BackgroundProcessor{
 		cfg:            cfg,
 		db:             db,
-		mmrCfg:         mmrCfg,
 		logger:         logger,
 		stopChan:       make(chan struct{}),
 		processedDemos: make(map[string]bool),
+		inProgress:     make(map[string]bool),
 	}
 }
 
 func (bp *BackgroundProcessor) Start() {
-	log.Printf("[INFO] Starting background demo processor")
+	bp.logger.Printf("[INFO] Starting background demo processor")
 
 	// Load already processed demos from database
 	bp.loadProcessedDemos()
@@ -69,8 +72,10 @@ func (bp *BackgroundProcessor) Start() {
 }
 
 func (bp *BackgroundProcessor) Stop() {
-	log.Printf("[INFO] Stopping background demo processor")
-	close(bp.stopChan)
+	bp.stopOnce.Do(func() {
+		bp.logger.Printf("[INFO] Stopping background demo processor")
+		close(bp.stopChan)
+	})
 	bp.wg.Wait()
 }
 
@@ -103,7 +108,7 @@ func (bp *BackgroundProcessor) watchLoop() {
 func (bp *BackgroundProcessor) scanDemos() {
 	entries, err := os.ReadDir(bp.cfg.Directory)
 	if err != nil {
-		log.Printf("[ERROR] Failed to read demo directory: %v", err)
+		bp.logger.Printf("[ERROR] Failed to read demo directory: %v", err)
 		return
 	}
 
@@ -114,9 +119,10 @@ func (bp *BackgroundProcessor) scanDemos() {
 
 		bp.mu.RLock()
 		_, alreadyProcessed := bp.processedDemos[entry.Name()]
+		_, processing := bp.inProgress[entry.Name()]
 		bp.mu.RUnlock()
 
-		if alreadyProcessed {
+		if alreadyProcessed || processing {
 			continue
 		}
 
@@ -128,6 +134,9 @@ func (bp *BackgroundProcessor) scanDemos() {
 		}
 
 		// Process in background
+		bp.mu.Lock()
+		bp.inProgress[entry.Name()] = true
+		bp.mu.Unlock()
 		bp.wg.Add(1)
 		go bp.processDemo(entry.Name())
 	}
@@ -135,19 +144,24 @@ func (bp *BackgroundProcessor) scanDemos() {
 
 func (bp *BackgroundProcessor) processDemo(filename string) {
 	defer bp.wg.Done()
+	defer func() {
+		bp.mu.Lock()
+		delete(bp.inProgress, filename)
+		bp.mu.Unlock()
+	}()
 
-	log.Printf("[INFO] Processing demo in background (demo: %s)", filename)
+	bp.logger.Printf("[INFO] Processing demo in background (demo: %s)", filename)
 
-	parser := NewEnhancedParser(bp.cfg, bp.db, bp.mmrCfg)
-	match, err := parser.ParseDemoEnhanced(filename)
+	parser := NewParser(bp.cfg, bp.db)
+	match, err := parser.ParseDemo(filename)
 
 	if err != nil {
-		log.Printf("[ERROR] Failed to process demo %s: %v", filename, err)
+		bp.logger.Printf("[ERROR] Failed to process demo %s: %v", filename, err)
 		return
 	}
 
 	bp.markProcessed(filename)
-	log.Printf("[INFO] Demo processed successfully (demo: %s, map: %s, score: %d-%d)",
+	bp.logger.Printf("[INFO] Demo processed successfully (demo: %s, map: %s, score: %d-%d)",
 		filename, match.MapName, match.Team1Score, match.Team2Score)
 }
 
@@ -166,8 +180,8 @@ func (bp *BackgroundProcessor) IsProcessed(filename string) bool {
 
 // ForceProcess manually triggers processing of a specific demo
 func (bp *BackgroundProcessor) ForceProcess(filename string) error {
-	parser := NewEnhancedParser(bp.cfg, bp.db, bp.mmrCfg)
-	_, err := parser.ParseDemoEnhanced(filename)
+	parser := NewParser(bp.cfg, bp.db)
+	_, err := parser.ParseDemo(filename)
 	if err == nil {
 		bp.markProcessed(filename)
 	}
@@ -336,21 +350,13 @@ func (mm *MappingManager) saveMappingFile() error {
 }
 
 // StartDemoProcessor initializes and starts the background processor
-func StartDemoProcessor(ctx context.Context, cfg *config.Config, db *database.DB, logger *log.Logger) *BackgroundProcessor {
+func StartDemoProcessor(cfg *config.Config, db *database.DB, logger *log.Logger) *BackgroundProcessor {
 	processor := NewBackgroundProcessor(
 		&cfg.Demo,
 		db,
-		cfg.MMR,
 		logger,
 	)
 
 	processor.Start()
-
-	// Listen for context cancellation
-	go func() {
-		<-ctx.Done()
-		processor.Stop()
-	}()
-
 	return processor
 }

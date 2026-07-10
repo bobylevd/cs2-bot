@@ -2,6 +2,8 @@ package database
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -19,7 +21,24 @@ func New(cfg *config.DatabaseConfig) (*DB, error) {
 
 	switch cfg.Type {
 	case "sqlite":
-		dialector = sqlite.Open(cfg.Connection)
+		if !filepath.IsAbs(cfg.Connection) {
+			return nil, fmt.Errorf("database path must be absolute: %q", cfg.Connection)
+		}
+		info, err := os.Stat(cfg.Connection)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				return nil, fmt.Errorf("failed to inspect database path: %w", err)
+			}
+			if !cfg.AllowCreate {
+				return nil, fmt.Errorf("database does not exist and allow_create is false: %s", cfg.Connection)
+			}
+			if err := os.MkdirAll(filepath.Dir(cfg.Connection), 0o755); err != nil {
+				return nil, fmt.Errorf("failed to create database directory: %w", err)
+			}
+		} else if info.IsDir() {
+			return nil, fmt.Errorf("database path is a directory: %s", cfg.Connection)
+		}
+		dialector = sqlite.Open(cfg.GetDSN())
 	default:
 		return nil, fmt.Errorf("unsupported database type: %s", cfg.Type)
 	}
@@ -31,16 +50,22 @@ func New(cfg *config.DatabaseConfig) (*DB, error) {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
 	}
 
-	return &DB{db}, nil
-}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, fmt.Errorf("failed to access SQL database: %w", err)
+	}
+	if err := sqlDB.Ping(); err != nil {
+		return nil, fmt.Errorf("failed to ping database: %w", err)
+	}
+	var foreignKeys int
+	if err := sqlDB.QueryRow("PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
+		return nil, fmt.Errorf("failed to verify foreign key enforcement: %w", err)
+	}
+	if foreignKeys != 1 {
+		return nil, fmt.Errorf("SQLite foreign key enforcement is disabled")
+	}
 
-func (db *DB) Migrate() error {
-	return db.AutoMigrate(
-		&Player{},
-		&Match{},
-		&PlayerMatchStat{},
-		&MMRHistory{},
-	)
+	return &DB{db}, nil
 }
 
 func (db *DB) GetPlayerByDiscordID(discordID string) (*Player, error) {

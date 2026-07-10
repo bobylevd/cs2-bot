@@ -1,158 +1,81 @@
-# CS2 Discord Bot
+# CS2 Discord Bot (Go)
 
-A Discord bot for managing CS2 (Counter-Strike 2) player registration, MMR tracking, team balancing, and demo file parsing. Built with Go, featuring a modern TrueSkill-inspired rating system.
+The Go rewrite is the maintained implementation. The former Python bot is preserved on the `legacy-python` branch only as historical reference.
 
-## Features
+The repository currently provides Discord registration/balancing, safe SQLite backup and migration tools, transactional demo ingestion, and historical-outcome review. The existing `players.mmr` values are treated as legacy state. Demo parsing does **not** change ratings; versioned team MMR and replay are tracked separately in GitHub issues #10 and #11.
 
-- **Player Registration**: Link SteamID64 to Discord account via modal
-- **MMR Tracking**: Glicko-2 based rating system with performance adjustments
-- **Team Balancing**: Constraint-based 5v5 team balancing with role distribution
-- **Demo Parsing**: Parse CS2 demo files and calculate player statistics
-- **Discord Commands**: Slash and prefix commands for all features
+## Safety model
 
-## Commands
+- Database, demo, mapping, backup, and migration paths resolve to absolute paths. Relative config values are resolved from the config file location, not the process working directory.
+- Bot startup validates the schema and never runs `AutoMigrate`.
+- Legacy migration reads the source through SQLite read-only mode, hashes it before and after, writes only to a new staging path, and removes an incomplete staging output on failure.
+- Historical T/CT values are preserved but remain `outcome_unknown` and ineligible for rating until reviewed against evidence.
+- Demo ingestion separates stable team identity from current T/CT side, stores raw rounds/kills, and commits the match in one transaction without updating MMR.
 
-### User Commands
-| Command | Type | Description |
-|---------|------|-------------|
-| `!mmr <username>` | Prefix | Show player's MMR and role |
-| `!stats [@user]` | Prefix | Show detailed stats (K/D, matches played) |
-| `/register` | Slash | Register your SteamID64 with Discord |
-| `/mapping` | Slash | View your SteamID-Discord mapping |
-| `/updatesteam` | Slash | Update your SteamID64 |
-| `/listcore` | Slash | List all core members |
-| `/listroles` | Slash | List players by roles |
+## Requirements
 
-### Admin Commands
-| Command | Type | Description |
-|---------|------|-------------|
-| `/balance` | Slash | Balance teams from voice channel |
-| `/start` | Slash | Move players to team voice channels |
-| `/link @user <steamid>` | Slash | Link Discord user to SteamID |
-| `/unlink @user` | Slash | Unlink a user |
-| `/mappings` | Slash | List all SteamID-Discord mappings |
-| `/addcore @user` | Slash | Add player to core members |
-| `/removecore @user` | Slash | Remove player from core |
-| `/setrole @user <role>` | Slash | Set player role (e.g., sniper, entry) |
-| `/removerole @user` | Slash | Remove player role |
+- Go 1.24.2 (the version declared in `go.mod`)
+- SQLite database storage
+- A Discord bot token and guild ID to run `cmd/bot`
 
-### Managing Core Members & Roles
-
-All configuration is done through Discord commands:
-
-**Core Members** (prioritized in team balancing):
-```
-/addcore @username      # Add to core
-/removecore @username   # Remove from core
-/listcore               # List all core members
-```
-
-**Player Roles** (distributed evenly in teams):
-```
-/setrole @username sniper    # Assign sniper role
-/setrole @username entry     # Assign entry role
-/setrole @username support   # Assign support role
-/removerole @username        # Remove role
-/listroles                   # List all roles
-/listroles sniper            # List only snipers
-```
-
-## Project Structure
-
-```
-cs2-bot-go/
-├── cmd/bot/           # Entry point
-├── internal/
-│   ├── bot/          # Discord bot handlers
-│   ├── config/       # Configuration management
-│   ├── database/     # Database models and queries
-│   ├── demo/         # Demo file parsing
-│   ├── mmr/          # MMR calculation (Glicko-2)
-│   └── teams/        # Team balancing algorithm
-├── migrations/       # Database migrations
-├── config.yaml      # Configuration file
-├── mapping.json     # SteamID to Discord mapping
-└── go.mod           # Go module definition
-```
+Do not inherit `GOOS`/`GOARCH` cross-compilation values when running local tests. Check with `go env GOOS GOARCH`; on Windows, for example, use `$env:GOOS='windows'` and `$env:GOARCH='amd64'` for the current shell.
 
 ## Setup
 
-1. **Clone and install dependencies:**
-   ```bash
-   git clone <repo>
-   cd cs2-bot-go
-   go mod tidy
-   ```
-
-2. **Configure the bot:**
-   Edit `config.yaml` with your Discord bot token and guild ID.
-
-3. **Set environment variables:**
-   ```bash
-   export DISCORD_BOT_TOKEN="your-bot-token"
-   ```
-
-4. **Run the bot:**
-   ```bash
-   go run cmd/bot/main.go
-   ```
-
-## Configuration
-
-### config.yaml
-
-```yaml
-discord:
-  token: "${DISCORD_BOT_TOKEN}"
-  guild_id: "your-guild-id"
-  command_prefix: "!"
-
-database:
-  type: "sqlite"
-  connection: "./players.db"
-
-demo:
-  directory: "./demos"
-  mapping_file: "./mapping.json"
-
-mmr:
-  base_rating: 1000
-  default_rd: 350
-  min_rd: 30
-  volatility: 0.06
-
-teams:
-  size: 5
-  min_players: 10
-  core_priority: true
+```text
+copy config.yaml.example config.yaml
+go mod download
+go run ./cmd/db up --db /absolute/path/to/players.db --allow-create
+go run ./cmd/bot
 ```
 
-### mapping.json (Legacy)
+Set `CS2BOT_DISCORD_TOKEN` and `CS2BOT_DISCORD_GUILD_ID`, or put their values in the private `config.yaml`. Keep `database.allow_create: false` for normal operation. Enable the demo worker only after its directory and mapping file are configured.
 
-The bot now manages core members and roles directly through Discord commands. The mapping.json file is still used for SteamID-Discord account linking but **core and role management should be done through Discord commands**:
-- `/addcore`, `/removecore`, `/listcore`
-- `/setrole`, `/removerole`, `/listroles`
+## Data commands
 
-## MMR System
+All paths shown below must be absolute.
 
-The bot uses a hybrid rating system:
+```text
+# Create and verify a private backup.
+go run ./cmd/backup create --source /data/players.db --output-dir /private/backups --artifact /data/forensic.db --artifact /data/demo.json
+go run ./cmd/backup verify --manifest /private/backups/manifest-TIMESTAMP.json
 
-1. **Glicko-2 Base**: TrueSkill-inspired rating with uncertainty (RD)
-2. **Performance Multiplier**: HLTV 2.0 rating adjusts MMR change (0.5x - 1.5x)
-3. **Anti-Smurf**: Higher RD for new players, rapid change detection
-4. **RD Decay**: Inactivity increases uncertainty over time
+# Inspect and explicitly upgrade a restored/staging database.
+go run ./cmd/db status --db /staging/players.db
+go run ./cmd/db up --db /staging/players.db
+go run ./cmd/db validate --db /staging/players.db
 
-## Testing
+# Reconcile a canonical legacy DB. Dry-run creates no target/report file.
+go run ./cmd/migrate --source /backup/legacy.db --target /staging/new.db --mode dry-run --aux-json /backup/demo.json
+go run ./cmd/migrate --source /backup/legacy.db --target /staging/new.db --mode commit --report /staging/reconciliation.json --aux-json /backup/demo.json
 
-Run tests:
-```bash
+# Export, review, import, and audit historical outcome classifications.
+go run ./cmd/reconcile outcomes export --db /staging/new.db --output /review/outcomes.json
+go run ./cmd/reconcile outcomes import --db /staging/new.db --input /review/outcomes.json
+go run ./cmd/reconcile outcomes status --db /staging/new.db
+```
+
+Never infer a stable-team winner from legacy aggregate T/CT fields. A `verified` or `manually_verified` review requires consistent scores, completion, an evidence reference, reviewer, and timestamp. Corrections are append-only and idempotent.
+
+## Architecture
+
+```text
+demo/legacy sources -> source hash + raw match facts -> outcome review
+                    -> stable teams + participants -> rating eligibility gate
+                    -> (future versioned rating replay) -> player rating -> balance
+```
+
+`legacy_mmr` and snapshotted legacy outcomes remain audit data. `rating_systems`, `rating_events`, and `player_ratings` are reserved for immutable, replayable rating versions; they are not populated by the parser.
+
+## Validation
+
+```text
+gofmt -w cmd internal
+go vet ./...
 go test ./...
+go test -race ./...
 ```
 
-## Development
+CI runs formatting, vet, race-enabled tests, and builds every command. Production databases, demos, mapping identities, tokens, and reconciliation outputs must never be committed.
 
-For technical implementation details, architecture decisions, and contribution guidelines, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
-
-## License
-
-MIT
+See [docs/MIGRATION_PLAN.md](docs/MIGRATION_PLAN.md) for the operator rehearsal and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for development notes.

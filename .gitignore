@@ -30,6 +30,9 @@ go.work
 Thumbs.db
 
 # Application specific
+data/
+.run-bot.ps1
+
 # Database files
 *.db
 *.sqlite

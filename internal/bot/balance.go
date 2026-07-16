@@ -1,12 +1,15 @@
 package bot
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	"gorm.io/gorm"
 
+	"cs2-bot-go/internal/database"
 	"cs2-bot-go/internal/teams"
 )
 
@@ -47,7 +50,7 @@ func (b *Bot) handleBalanceCommand(i *discordgo.InteractionCreate) {
 	for _, vs := range guild.VoiceStates {
 		if vs.ChannelID == channel.ID {
 			member, err := b.session.GuildMember(i.GuildID, vs.UserID)
-			if err == nil {
+			if err == nil && member.User != nil && !member.User.Bot {
 				voiceMembers = append(voiceMembers, member)
 			}
 		}
@@ -59,25 +62,9 @@ func (b *Bot) handleBalanceCommand(i *discordgo.InteractionCreate) {
 		return
 	}
 
-	players := make([]teams.BalancePlayer, 0, len(voiceMembers))
-	for _, member := range voiceMembers {
-		player, err := b.db.GetPlayerByDiscordID(member.User.ID)
-		if err != nil {
-			continue
-		}
-
-		players = append(players, teams.BalancePlayer{
-			DiscordID:  member.User.ID,
-			Username:   player.Username,
-			MMR:        player.MMR,
-			Role:       player.Role,
-			CoreMember: player.CoreMember,
-		})
-	}
-
-	if len(players) < b.cfg.Teams.MinPlayers {
-		b.respondError(i, fmt.Sprintf("Need at least %d registered players (found %d)",
-			b.cfg.Teams.MinPlayers, len(players)))
+	players, guestCount, err := buildBalancePlayers(voiceMembers, b.defaultGuestMMR(), b.db.GetPlayerByDiscordID)
+	if err != nil {
+		b.respondError(i, "Failed to load player ratings")
 		return
 	}
 
@@ -114,7 +101,7 @@ func (b *Bot) handleBalanceCommand(i *discordgo.InteractionCreate) {
 
 	embed := &discordgo.MessageEmbed{
 		Title:       "⚖️ Team Balance Results",
-		Description: fmt.Sprintf("Balanced %d players into two teams", len(players)),
+		Description: balanceDescription(len(players), guestCount, b.defaultGuestMMR()),
 		Color:       0x00ff00,
 		Fields: []*discordgo.MessageEmbedField{
 			{
@@ -194,11 +181,10 @@ func (b *Bot) handleStartCommand(i *discordgo.InteractionCreate) {
 		var team1Count, team2Count int
 		for _, vs := range guild.VoiceStates {
 			if vs.ChannelID == channel.ID {
-				_, err := b.db.GetPlayerByDiscordID(vs.UserID)
-				if err != nil {
+				member, err := b.session.GuildMember(i.GuildID, vs.UserID)
+				if err != nil || member.User == nil || member.User.Bot {
 					continue
 				}
-
 				targetChannel := team1ChannelID
 				if team1Count >= 5 {
 					targetChannel = team2ChannelID
@@ -260,7 +246,11 @@ func formatTeamList(players []teams.BalancePlayer) string {
 		if p.CoreMember {
 			coreIndicator = " ⭐"
 		}
-		result += fmt.Sprintf("• %s (%d)%s%s\n", p.Username, p.MMR, roleIndicator, coreIndicator)
+		guestIndicator := ""
+		if p.Guest {
+			guestIndicator = " [guest]"
+		}
+		result += fmt.Sprintf("• %s (%d)%s%s%s\n", p.Username, p.MMR, roleIndicator, coreIndicator, guestIndicator)
 	}
 	return result
 }
@@ -278,7 +268,7 @@ func (b *Bot) showPlayerPicker(i *discordgo.InteractionCreate, members []*discor
 	for _, member := range members {
 		player, _ := b.db.GetPlayerByDiscordID(member.User.ID)
 		label := member.User.Username
-		mmrStr := ""
+		mmrStr := fmt.Sprintf(" (Guest MMR: %d)", b.defaultGuestMMR())
 		if player != nil {
 			label = player.Username
 			mmrStr = fmt.Sprintf(" (MMR: %d)", player.MMR)
@@ -300,7 +290,7 @@ func (b *Bot) showPlayerPicker(i *discordgo.InteractionCreate, members []*discor
 
 	embed := &discordgo.MessageEmbed{
 		Title:       "👥 Select Players for Match",
-		Description: fmt.Sprintf("There are **%d** registered players in the voice channel. Please select exactly **10** players to form teams.", len(members)),
+		Description: fmt.Sprintf("There are **%d** players in the voice channel. Please select exactly **10** players to form teams. Unregistered players use guest MMR %d.", len(members), b.defaultGuestMMR()),
 		Color:       0x3498db,
 		Fields: []*discordgo.MessageEmbedField{
 			{
@@ -378,25 +368,9 @@ func (b *Bot) handlePlayerSelect(i *discordgo.InteractionCreate) {
 }
 
 func (b *Bot) performBalance(i *discordgo.InteractionCreate, members []*discordgo.Member) {
-	players := make([]teams.BalancePlayer, 0, len(members))
-	for _, member := range members {
-		player, err := b.db.GetPlayerByDiscordID(member.User.ID)
-		if err != nil {
-			continue
-		}
-
-		players = append(players, teams.BalancePlayer{
-			DiscordID:  member.User.ID,
-			Username:   player.Username,
-			MMR:        player.MMR,
-			Role:       player.Role,
-			CoreMember: player.CoreMember,
-		})
-	}
-
-	if len(players) < b.cfg.Teams.MinPlayers {
-		b.respondError(i, fmt.Sprintf("Need at least %d registered players (found %d)",
-			b.cfg.Teams.MinPlayers, len(players)))
+	players, guestCount, err := buildBalancePlayers(members, b.defaultGuestMMR(), b.db.GetPlayerByDiscordID)
+	if err != nil {
+		b.respondError(i, "Failed to load player ratings")
 		return
 	}
 
@@ -433,7 +407,7 @@ func (b *Bot) performBalance(i *discordgo.InteractionCreate, members []*discordg
 
 	embed := &discordgo.MessageEmbed{
 		Title:       "⚖️ Team Balance Results",
-		Description: fmt.Sprintf("Balanced %d players into two teams", len(players)),
+		Description: balanceDescription(len(players), guestCount, b.defaultGuestMMR()),
 		Color:       0x00ff00,
 		Fields: []*discordgo.MessageEmbedField{
 			{
@@ -464,4 +438,57 @@ func (b *Bot) performBalance(i *discordgo.InteractionCreate, members []*discordg
 	if err := b.session.InteractionRespond(i.Interaction, response); err != nil {
 		fmt.Printf("Failed to respond: %v\n", err)
 	}
+}
+
+type playerLookup func(discordID string) (*database.Player, error)
+
+func buildBalancePlayers(members []*discordgo.Member, guestMMR int, lookup playerLookup) ([]teams.BalancePlayer, int, error) {
+	players := make([]teams.BalancePlayer, 0, len(members))
+	guestCount := 0
+	for _, member := range members {
+		if member == nil || member.User == nil || member.User.Bot {
+			continue
+		}
+		player, err := lookup(member.User.ID)
+		if err == nil {
+			players = append(players, teams.BalancePlayer{
+				DiscordID: member.User.ID, Username: player.Username, MMR: player.MMR,
+				Role: player.Role, CoreMember: player.CoreMember,
+			})
+			continue
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, 0, err
+		}
+		guestCount++
+		players = append(players, teams.BalancePlayer{
+			DiscordID: member.User.ID, Username: discordDisplayName(member), MMR: guestMMR, Guest: true,
+		})
+	}
+	return players, guestCount, nil
+}
+
+func (b *Bot) defaultGuestMMR() int {
+	if b.cfg.MMR.BaseRating > 0 {
+		return b.cfg.MMR.BaseRating
+	}
+	return 1000
+}
+
+func discordDisplayName(member *discordgo.Member) string {
+	if member.Nick != "" {
+		return member.Nick
+	}
+	if member.User.GlobalName != "" {
+		return member.User.GlobalName
+	}
+	return member.User.Username
+}
+
+func balanceDescription(playerCount, guestCount, guestMMR int) string {
+	description := fmt.Sprintf("Balanced %d players into two teams", playerCount)
+	if guestCount > 0 {
+		description += fmt.Sprintf(". %d unregistered guest(s) use default MMR %d", guestCount, guestMMR)
+	}
+	return description
 }

@@ -14,6 +14,7 @@ type BalancePlayer struct {
 	MMR        int
 	Role       string
 	CoreMember bool
+	Guest      bool
 }
 
 type Team struct {
